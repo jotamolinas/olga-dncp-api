@@ -186,51 +186,59 @@ app.get('/api/dncp/llamados', async (req, res) => {
   }
 });
 
-app.post('/api/dncp/brief-ia', async (req, res) => {
+app.post('/api/dncp/asistente', async (req, res) => {
   try {
     if (!GEMINI_API_KEY) {
-      res.status(500).json({ ok: false, error: 'Falta configurar GEMINI_API_KEY en el servicio Cloud Run.' });
+      res.status(500).json({ ok: false, error: 'Falta configurar GEMINI_API_KEY.' });
       return;
     }
 
-    const { ocid, llamado } = req.body || {};
-    let detalleOcds = null;
-    if (typeof ocid === 'string' && ocid.trim()) {
-      try {
-        detalleOcds = await dncpGet(`/ocds/record/${encodeURIComponent(ocid.trim())}`);
-      } catch (_) {}
+    const { modo, llamado, informeBase, historial, mensajeUsuario } = req.body || {};
+    const contextoLlamado = JSON.stringify(llamado || {}, null, 2).slice(0, 8000);
+    const resumenPrevio = String(informeBase || '').slice(0, 8000);
+
+    let instruccionModo = '';
+    if (modo === 'viabilidad') {
+      instruccionModo = [
+        'Evalúa con total crudeza y objetividad las POSIBILIDADES REALES de postularse a este llamado en Paraguay (Ley N.º 7021/2022):',
+        '1. VEREDICTO DE VIABILIDAD (Alta / Media / Baja para desarrollador independiente vs. integrador establecido).',
+        '2. PROS Y VENTAJAS COMPETITIVAS.',
+        '3. CONTRAS, BARRERAS DE ENTRADA Y RIESGOS (experiencia previa exigida, cartas de fabricante, capacidad financiera, pólizas de mantenimiento de oferta y fiel cumplimiento, plazos).',
+        '4. ESTRATEGIA RECOMENDADA: si conviene ir directo, ir en consorcio, ofrecerse como subcontratista de un ítem específico o venderle la carpeta de licitación a un integrador.',
+      ].join('\n');
+    } else if (modo === 'propuesta') {
+      instruccionModo = [
+        'Redacta una PROPUESTA TÉCNICA Y COMERCIAL / BORRADOR DE PRESENTACIÓN profesional lista para adaptar y presentar (o para ofrecer alianza/subcontratación a un oferente principal) para este llamado de la DNCP:',
+        '1. CARTA DE PRESENTACIÓN / ENFOQUE ESTRATÉGICO.',
+        '2. PROPUESTA TÉCNICA Y METODOLOGÍA DE EJECUCIÓN POR ETAPAS.',
+        '3. CRONOGRAMA ESTIMADO Y ENTREGABLES.',
+        '4. CHECKLIST DE DOCUMENTACIÓN LEGAL Y ADMINISTRATIVA A ADJUNTAR (marcando con [COMPLETAR] los datos de la empresa oferente).',
+      ].join('\n');
+    } else {
+      instruccionModo = [
+        'Actúa como consultor experto en licitaciones públicas de Paraguay (Ley N.º 7021/2022).',
+        'Responde la consulta de seguimiento del usuario sobre este llamado, profundizando en el punto pedido con precisión práctica y sin inventar datos que no estén en el pliego.',
+      ].join('\n');
     }
 
-    const datosContexto = JSON.stringify(
-      {
-        llamado: llamado || null,
-        ocds: detalleOcds ? resumirLlamado(detalleOcds?.records?.[0] || detalleOcds) : null,
-        items:
-          detalleOcds?.records?.[0]?.compiledRelease?.tender?.items?.slice(0, 15) ||
-          detalleOcds?.compiledRelease?.tender?.items?.slice(0, 15) ||
-          [],
-        documentos:
-          detalleOcds?.records?.[0]?.compiledRelease?.tender?.documents?.slice(0, 10) ||
-          detalleOcds?.compiledRelease?.tender?.documents?.slice(0, 10) ||
-          [],
-      },
-      null,
-      2
-    ).slice(0, 18000);
+    const historialTexto = Array.isArray(historial)
+      ? historial
+          .slice(-8)
+          .map((m) => `${m.rol === 'user' ? 'CONSULTOR' : 'IA'}: ${String(m.texto || '').slice(0, 2500)}`)
+          .join('\n\n')
+      : '';
 
     const prompt = [
-      'Actuá como asesor y consultor senior de licitaciones públicas en Paraguay (Ley N.º 7021/2022 y Decreto N.º 2264/2024).',
-      'Analizá los datos de este llamado de la DNCP y redactá un informe ejecutivo claro, directo y práctico para decidir a qué cliente ofrecerle acompañamiento en la redacción de escritos:',
-      '1. QUÉ ESTÁN PIDIENDO: bien, obra o servicio, cantidad/alcance y monto referencial.',
-      '2. PLAZOS Y FECHAS CLAVE: consultas, entrega/apertura de ofertas, vigencia o entrega (marcá en [CORCHETES] si falta algún dato en el JSON).',
-      '3. REQUISITOS Y CONDICIONES A PREPARAR: documentación legal/fiscal/previsional habitual, garantías, especificaciones o visitas técnicas.',
-      '4. ALERTAS O PUNTOS DE CUIDADO: plazos ajustados, exigencias técnicas o riesgos habituales.',
-      '5. PERFIL DE EMPRESA QUE ENCAJA: detallá al final qué tipo de empresa, rubro, tamaño o capacidad encaja mejor para postularse y qué escritos clave podrías redactarle.',
-      'No inventes cifras ni fechas exactas si no figuran en los datos.',
+      instruccionModo,
       '',
       'DATOS DEL LLAMADO:',
-      datosContexto,
-    ].join('\n');
+      contextoLlamado,
+      resumenPrevio ? `\nINFORME EJECUTIVO PREVIO:\n${resumenPrevio}` : '',
+      historialTexto ? `\nHISTORIAL DE ANÁLISIS:\n${historialTexto}` : '',
+      mensajeUsuario ? `\nPREGUNTA / INSTRUCCIÓN ACTUAL:\n${String(mensajeUsuario)}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
 
     const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
     const gResp = await fetch(geminiUrl, {
@@ -241,6 +249,24 @@ app.post('/api/dncp/brief-ia', async (req, res) => {
         generationConfig: { temperature: 0.25 },
       }),
     });
+
+    if (!gResp.ok) {
+      const errTxt = await gResp.text().catch(() => '');
+      throw new Error(`Gemini HTTP ${gResp.status}: ${errTxt.slice(0, 220)}`);
+    }
+
+    const gJson = await gResp.json();
+    const respuesta =
+      gJson?.candidates?.[0]?.content?.parts
+        ?.map((p) => p?.text || '')
+        .join('')
+        .trim() || '';
+
+    res.json({ ok: true, respuesta });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: err?.message || 'Error en asistente DNCP' });
+  }
+});
 
     if (!gResp.ok) {
       const errTxt = await gResp.text().catch(() => '');
