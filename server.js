@@ -78,9 +78,12 @@ function normalizarEstado(estado) {
 }
 
 async function dncpGet(endpointPath, params = {}) {
-  const candidatosRutas = [endpointPath, '/releases', '/tenders', '/search'].filter(
-    (v, i, arr) => v && arr.indexOf(v) === i
-  );
+  const url = new URL(`${DNCP_BASE_URL}${endpointPath}`);
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && String(v).trim() !== '') {
+      url.searchParams.set(k, String(v));
+    }
+  }
 
   const headers = { Accept: 'application/json' };
   const token = await tokenManager.getToken().catch(() => null);
@@ -88,31 +91,12 @@ async function dncpGet(endpointPath, params = {}) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  let ultimoError = '';
-  for (const ruta of candidatosRutas) {
-    const url = new URL(`${DNCP_BASE_URL}${ruta}`);
-    for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== null && String(v).trim() !== '') {
-        url.searchParams.set(k, String(v));
-      }
-    }
-
-    const resp = await fetch(url.toString(), { headers });
-    if (resp.ok) {
-      return resp.json();
-    }
-
+  const resp = await fetch(url.toString(), { headers });
+  if (!resp.ok) {
     const errText = await resp.text().catch(() => '');
-    const limpio = errText.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
-    ultimoError = `DNCP API ${resp.status} en ${ruta} (${url.toString()}): ${limpio}`;
-
-    // Si no es 404, no sigas probando otras rutas
-    if (resp.status !== 404) {
-      throw new Error(ultimoError);
-    }
+    throw new Error(`DNCP API ${resp.status}: ${errText.slice(0, 220)}`);
   }
-
-  throw new Error(ultimoError || 'DNCP API 404: endpoint no encontrado');
+  return resp.json();
 }
 
 function extraerMontoReferencial(item, tender, buyer, compiled) {
