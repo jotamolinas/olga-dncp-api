@@ -1,5 +1,6 @@
 const express = require('express');
 const cors = require('cors');
+const path = require('path');
 
 const app = express();
 app.use(cors());
@@ -124,8 +125,9 @@ function resumirLlamado(item) {
   };
 }
 
-app.get('/health', (_req, res) => {
-  res.json({ ok: true, service: 'olga-dncp-api' });
+app.get('/favicon.ico', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(path.join(__dirname, 'favicon.ico'));
 });
 
 app.get('/api/dncp/llamados', async (req, res) => {
