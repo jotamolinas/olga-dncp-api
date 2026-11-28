@@ -64,17 +64,27 @@ class DncpTokenManager {
 
 const tokenManager = new DncpTokenManager();
 
+const ESTADO_ALIASES = {
+  publicado: 'En Convocatoria (Abierta)',
+  'en plazo': 'En Convocatoria (Abierta)',
+  'en plazo de presentacion de ofertas': 'En Convocatoria (Abierta)',
+  'en convocatoria': 'En Convocatoria (Abierta)',
+  'en convocatoria (abierta)': 'En Convocatoria (Abierta)',
+  abierta: 'En Convocatoria (Abierta)',
+  'en evaluacion': 'En Evaluacion (Cerrada)',
+  'en evaluacion (cerrada)': 'En Evaluacion (Cerrada)',
+  adjudicada: 'Adjudicada',
+  desierta: 'Desierta',
+  precalificado: 'Precalificado',
+  anulada: 'Anulada o Cancelada',
+  cancelada: 'Anulada o Cancelada',
+  'anulada o cancelada': 'Anulada o Cancelada',
+};
+
 function normalizarEstado(estado) {
-  const s = String(estado || '').trim();
-  if (!s) return '';
-  const map = {
-    'En Convocatoria (Abierta)': 'active',
-    'En Convocatoria': 'active',
-    Adjudicada: 'complete',
-    Desierta: 'unsuccessful',
-    Cancelada: 'cancelled',
-  };
-  return map[s] || s;
+  if (!estado || !String(estado).trim()) return '';
+  const clean = String(estado).trim();
+  return ESTADO_ALIASES[clean.toLowerCase()] || clean;
 }
 
 async function dncpGet(endpointPath, params = {}) {
