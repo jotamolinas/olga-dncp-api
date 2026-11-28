@@ -9,7 +9,7 @@ app.use(express.json({ limit: '1mb' }));
 const DNCP_BASE_URL = 'https://www.contrataciones.gov.py/datos/api/v3/doc';
 const OAUTH_URL = `${DNCP_BASE_URL}/oauth/token`;
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
 
 function normalizeRequestToken(rawToken) {
   const trimmed = (rawToken || '').trim();
