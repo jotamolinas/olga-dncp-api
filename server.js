@@ -279,4 +279,89 @@ app.post('/api/dncp/asistente', async (req, res) => {
       '- Estilo de respuesta: Empieza siempre con una explicación SIMPLE, CLARA Y SIN TECNICISMOS INNECESARIOS (nivel 1: entender rápido si conviene y por qué), y recién después ofrece profundizar paso a paso según lo que pregunte el usuario.',
     ].join('\n');
 
-    let
+    let instruccionModo = '';
+    if (modo === 'viabilidad') {
+      instruccionModo = [
+        'Evalúa con total crudeza y en palabras simples las POSIBILIDADES REALES frente a este llamado en Paraguay (Ley N.º 7021/2022):',
+        '1. EN PALABRAS SIMPLES: ¿Puedo postularme solo o no? (Respuesta directa en 3 líneas).',
+        '2. PROS Y VENTAJAS COMPETITIVAS de mi perfil para este llamado.',
+        '3. CONTRAS Y BARRERAS REALES (experiencia previa, cartas de fabricante, capacidad financiera, pólizas/garantías, equipo certificado).',
+        '4. QUÉ TIPO DE LLAMADOS SÍ ENCAJAN CON MI PERFIL ACTUAL: indica modalidades (ej. Contratación Directa, Menor Cuantía, Subasta a la Baja Electrónica en servicios simples), rangos de monto realistas (hasta ~PYG 150M–300M para ir directo o en alianza) y rubros (desarrollo web/software a medida, digitalización, diseño, marketing, consultoría documental/procesos).',
+      ].join('\n');
+    } else if (modo === 'lectura_pliego') {
+      instruccionModo = [
+        'Explica CÓMO LEER ESTE PLIEGO SIN PERDERSE ENTRE LO LEGAL Y LO TÉCNICO:',
+        '1. SEMÁFORO LEGAL / ADMINISTRATIVO (lo que te descalifica por papeles): RUC, Cumplimiento Tributario, IPS, Certificado de no quiebra, Declaraciones Juradas Ley 7021/22, pólizas y si exige consorcio.',
+        '2. SEMÁFORO TÉCNICO (lo que te descalifica por capacidad): qué hay que entregar exactamente, plazos, cartas de fabricante, certificaciones del personal y experiencia mínima.',
+        '3. DÓNDE MIRAR PRIMERO: guía práctica de 4 pasos para revisar cualquier pliego de la DNCP en 10 minutos antes de gastar tiempo.',
+      ].join('\n');
+    } else if (modo === 'propuesta') {
+      instruccionModo = [
+        'Estructura una PROPUESTA Y SERVICIO DE APOYO listo para usar en este llamado:',
+        '1. SI VOY COMO APOYO / CONSULTOR PARA UNA EMPRESA QUE SÍ LICITA: qué servicio concreto ofrecerle (armado de carpeta administrativa, matriz de cumplimiento técnico, acuerdo de consorcio, notas de aclaración), cómo cobrar (honorario fijo + bono de éxito) y guion breve de contacto.',
+        '2. BORRADOR DE CARTA DE PRESENTACIÓN Y ENFOQUE TÉCNICO por etapas (marcando con [COMPLETAR] los datos de la empresa oferente).',
+        '3. CHECKLIST DE DOCUMENTOS A REUNIR antes del cierre.',
+      ].join('\n');
+    } else {
+      instruccionModo = [
+        'Actúa como mentor y consultor senior en licitaciones públicas de Paraguay (Ley N.º 7021/2022 y Decreto N.º 2264/2024).',
+        'Responde la consulta de seguimiento del usuario de forma clara, didáctica y progresiva: primero la idea central en palabras simples y luego el detalle técnico/legal necesario.',
+        'Si pregunta qué llamados encajan con su perfil, detalla modalidad, rango de monto y rubro exacto para buscar en la DNCP.',
+        'Si pregunta cómo leer un pliego, separa claramente la parte legal/formal de la parte técnica/operativa.',
+        'Si pregunta cómo armar una propuesta o servicio de apoyo para empresas que licitan, entrega estructura accionable y modelo de servicio.',
+      ].join('\n');
+    }
+
+    const historialTexto = Array.isArray(historial)
+      ? historial
+          .slice(-10)
+          .map((m) => `${m.rol === 'user' ? 'USUARIO' : 'IA'}: ${String(m.texto || '').slice(0, 2500)}`)
+          .join('\n\n')
+      : '';
+
+    const prompt = [
+      perfilUsuario,
+      '',
+      instruccionModo,
+      '',
+      'DATOS DEL LLAMADO ACTUAL:',
+      contextoLlamado,
+      resumenPrevio ? `\nINFORME EJECUTIVO PREVIO:\n${resumenPrevio}` : '',
+      historialTexto ? `\nCONVERSACIÓN PREVIA:\n${historialTexto}` : '',
+      mensajeUsuario ? `\nPREGUNTA ACTUAL DEL USUARIO:\n${String(mensajeUsuario)}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+    const gResp = await fetch(geminiUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.25 },
+      }),
+    });
+
+    if (!gResp.ok) {
+      const errTxt = await gResp.text().catch(() => '');
+      throw new Error(`Gemini HTTP ${gResp.status}: ${errTxt.slice(0, 220)}`);
+    }
+
+    const gJson = await gResp.json();
+    const respuesta =
+      gJson?.candidates?.[0]?.content?.parts
+        ?.map((p) => p?.text || '')
+        .join('')
+        .trim() || '';
+
+    res.json({ ok: true, respuesta });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: err?.message || 'Error en asistente DNCP' });
+  }
+});
+
+const port = parseInt(process.env.PORT || '8080', 10);
+app.listen(port, '0.0.0.0', () => {
+  console.log(`olga-dncp-api escuchando en puerto ${port}`);
+});
