@@ -78,7 +78,8 @@ function normalizarEstado(estado) {
 }
 
 async function dncpGet(endpointPath, params = {}) {
-  const url = new URL(`${DNCP_BASE_URL}${endpointPath}`);
+  const ruta = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
+  const url = new URL(`${DNCP_BASE_URL}${ruta}`);
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null && String(v).trim() !== '') {
       url.searchParams.set(k, String(v));
@@ -88,7 +89,7 @@ async function dncpGet(endpointPath, params = {}) {
   const headers = { Accept: 'application/json' };
   const token = await tokenManager.getToken().catch(() => null);
   if (token) {
-    headers.Authorization = `Bearer ${token}`;
+    headers.Authorization = token.startsWith('Bearer ') ? token : token;
   }
 
   const resp = await fetch(url.toString(), { headers });
@@ -173,40 +174,33 @@ app.get('/api/dncp/llamados', async (req, res) => {
     const titulo = typeof req.query.titulo === 'string' ? req.query.titulo.trim() : '';
     const convocante = typeof req.query.convocante === 'string' ? req.query.convocante.trim() : '';
     const modalidad = typeof req.query.modalidad === 'string' ? req.query.modalidad.trim() : '';
-    const estadoRaw = typeof req.query.estado === 'string' ? req.query.estado.trim() : '';
-    const estado = normalizarEstado(estadoRaw);
-    const pagina = Math.max(1, parseInt(req.query.pagina || req.query.page || '1', 10) || 1);
+    const estadoRaw =
+      typeof req.query.estado === 'string' && req.query.estado.trim()
+        ? req.query.estado.trim()
+        : 'En Convocatoria (Abierta)';
+    const pagina = Math.max(1, parseInt(String(req.query.pagina || req.query.page || '1'), 10) || 1);
     const itemsPorPagina = Math.min(
       50,
-      Math.max(1, parseInt(req.query.itemsPorPagina || req.query.limit || '20', 10) || 20)
+      Math.max(1, parseInt(String(req.query.itemsPorPagina || req.query.limit || '20'), 10) || 20)
     );
 
-   let raw;
-    try {
-      raw = await dncpGet('/search', {
-        q: titulo || undefined,
-        buyer: convocante || undefined,
-        procurementMethod: modalidad || undefined,
-        status: estado || undefined,
-        page: pagina,
-        items_per_page: itemsPorPagina,
-      });
-    } catch (_) {
-      raw = await dncpGet('/search', {
-        q: titulo || undefined,
-        buyer: convocante || undefined,
-        procurementMethod: modalidad || undefined,
-        page: pagina,
-        items_per_page: itemsPorPagina,
-      });
-    }
+    const estadoNormalizado = normalizarEstado(estadoRaw);
+
+    const raw = await dncpGet('/search/processes', {
+      'tender.title': titulo || undefined,
+      'tender.procuringEntity.name': convocante || undefined,
+      'tender.procurementMethodDetails': modalidad || undefined,
+      'tender.statusDetails': estadoNormalizado || undefined,
+      page: pagina,
+      items_per_page: itemsPorPagina,
+    });
 
     const records = Array.isArray(raw?.records)
       ? raw.records
-      : Array.isArray(raw?.results)
-      ? raw.results
       : Array.isArray(raw?.releases)
       ? raw.releases
+      : Array.isArray(raw?.results)
+      ? raw.results
       : [];
 
     const llamados = records.map(resumirLlamado);
