@@ -273,15 +273,15 @@ app.post('/api/dncp/asistente', async (req, res) => {
       const errTxt = await gResp.text().catch(() => '');
       throw new Error(`Gemini HTTP ${gResp.status}: ${errTxt.slice(0, 220)}`);
     }
-
+    
     const gJson = await gResp.json();
-    const informe =
+    const respuesta =
       gJson?.candidates?.[0]?.content?.parts
         ?.map((p) => p?.text || '')
         .join('')
         .trim() || '';
 
-   res.json({ ok: true, respuesta });
+    res.json({ ok: true, respuesta });
   } catch (err) {
     res.status(502).json({ ok: false, error: err?.message || 'Error en asistente DNCP' });
   }
