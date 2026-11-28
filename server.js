@@ -186,78 +186,28 @@ app.get('/api/dncp/llamados', async (req, res) => {
   }
 });
 
-app.post('/api/dncp/asistente', async (req, res) => {
+app.post('/api/dncp/brief-ia', async (req, res) => {
   try {
     if (!GEMINI_API_KEY) {
       res.status(500).json({ ok: false, error: 'Falta configurar GEMINI_API_KEY.' });
       return;
     }
 
-    const { modo, llamado, informeBase, historial, mensajeUsuario } = req.body || {};
-    const contextoLlamado = JSON.stringify(llamado || {}, null, 2).slice(0, 8000);
-    const resumenPrevio = String(informeBase || '').slice(0, 8000);
-
-    const perfilUsuario = [
-      'PERFIL REAL DEL CONSULTOR (O.L.G.A. / IHARA OUTSOURCING):',
-      '- Especialidad técnica: Desarrollo web y SaaS a medida, automatización con IA, diseño gráfico, marketing digital, gestión documental/notarial y consultoría empresarial en Paraguay.',
-      '- Fortaleza clave: Puede desarrollar soluciones digitales ágiles, redacción legal/administrativa asistida por IA con O.L.G.A., armar carpetas de licitación y estructurar consorcios.',
-      '- Limitación real actual: No es un integrador de hardware/licencias enterprise masivas ni opera centros físicos 24/7 (SOC) ni cuenta por sí solo con cartas de fabricantes multinacionales de ciberseguridad o balances de contratos > PYG 1.000 millones.',
-      '- Estilo de respuesta: Empieza siempre con una explicación SIMPLE, CLARA Y SIN TECNICISMOS INNECESARIOS (nivel 1: entender rápido si conviene y por qué), y recién después ofrece profundizar paso a paso según lo que pregunte el usuario.',
-    ].join('\n');
-
-    let instruccionModo = '';
-    if (modo === 'viabilidad') {
-      instruccionModo = [
-        'Evalúa con total crudeza y en palabras simples las POSIBILIDADES REALES frente a este llamado en Paraguay (Ley N.º 7021/2022):',
-        '1. EN PALABRAS SIMPLES: ¿Puedo postularme solo o no? (Respuesta directa en 3 líneas).',
-        '2. PROS Y VENTAJAS COMPETITIVAS de mi perfil para este llamado.',
-        '3. CONTRAS Y BARRERAS REALES (experiencia previa, cartas de fabricante, capacidad financiera, pólizas/garantías, equipo certificado).',
-        '4. QUÉ TIPO DE LLAMADOS SÍ ENCAJAN CON MI PERFIL ACTUAL: indica modalidades (ej. Contratación Directa, Menor Cuantía, Subasta a la Baja Electrónica en servicios simples), rangos de monto realistas (hasta ~PYG 150M–300M para ir directo o en alianza) y rubros (desarrollo web/software a medida, digitalización, diseño, marketing, consultoría documental/procesos).',
-      ].join('\n');
-    } else if (modo === 'lectura_pliego') {
-      instruccionModo = [
-        'Explica CÓMO LEER ESTE PLIEGO SIN PERDERSE ENTRE LO LEGAL Y LO TÉCNICO:',
-        '1. SEMÁFORO LEGAL / ADMINISTRATIVO (lo que te descalifica por papeles): RUC, Cumplimiento Tributario, IPS, Certificado de no quiebra, Declaraciones Juradas Ley 7021/22, pólizas y si exige consorcio.',
-        '2. SEMÁFORO TÉCNICO (lo que te descalifica por capacidad): qué hay que entregar exactamente, plazos, cartas de fabricante, certificaciones del personal y experiencia mínima.',
-        '3. DÓNDE MIRAR PRIMERO: guía práctica de 4 pasos para revisar cualquier pliego de la DNCP en 10 minutos antes de gastar tiempo.',
-      ].join('\n');
-    } else if (modo === 'propuesta') {
-      instruccionModo = [
-        'Estructura una PROPUESTA Y SERVICIO DE APOYO listo para usar en este llamado:',
-        '1. SI VOY COMO APOYO / CONSULTOR PARA UNA EMPRESA QUE SÍ LICITA: qué servicio concreto ofrecerle (armado de carpeta administrativa, matriz de cumplimiento técnico, acuerdo de consorcio, notas de aclaración), cómo cobrar (honorario fijo + bono de éxito) y guion breve de contacto.',
-        '2. BORRADOR DE CARTA DE PRESENTACIÓN Y ENFOQUE TÉCNICO por etapas (marcando con [COMPLETAR] los datos de la empresa oferente).',
-        '3. CHECKLIST DE DOCUMENTOS A REUNIR antes del cierre.',
-      ].join('\n');
-    } else {
-      instruccionModo = [
-        'Actúa como mentor y consultor senior en licitaciones públicas de Paraguay (Ley N.º 7021/2022 y Decreto N.º 2264/2024).',
-        'Responde la consulta de seguimiento del usuario de forma clara, didáctica y progresiva: primero la idea central en palabras simples y luego el detalle técnico/legal necesario.',
-        'Si pregunta qué llamados encajan con su perfil, detalla modalidad, rango de monto y rubro exacto para buscar en la DNCP.',
-        'Si pregunta cómo leer un pliego, separa claramente la parte legal/formal de la parte técnica/operativa.',
-        'Si pregunta cómo armar una propuesta o servicio de apoyo para empresas que licitan, entrega estructura accionable y modelo de servicio.',
-      ].join('\n');
-    }
-
-    const historialTexto = Array.isArray(historial)
-      ? historial
-          .slice(-10)
-          .map((m) => `${m.rol === 'user' ? 'USUARIO' : 'IA'}: ${String(m.texto || '').slice(0, 2500)}`)
-          .join('\n\n')
-      : '';
+    const { llamado } = req.body || {};
+    const contextoLlamado = JSON.stringify(llamado || {}, null, 2).slice(0, 12000);
 
     const prompt = [
-      perfilUsuario,
+      'Eres un especialista senior en licitaciones públicas de Paraguay (Ley N.º 7021/2022 y Decreto N.º 2264/2024).',
+      'Analiza el siguiente llamado de la DNCP y genera un INFORME EJECUTIVO DE FACTIBILIDAD Y ESTRATEGIA DE LICITACIÓN estructurado en Markdown con estas 5 secciones:',
+      '### 1. QUÉ ESTÁN PIDIENDO (Convocante, Objeto, Modalidad, Monto Referencial Total y Desglose de ítems)',
+      '### 2. PLAZOS Y FECHAS CLAVE (Publicación, Tope de consultas, Cierre/Apertura y Plazo de entrega)',
+      '### 3. REQUISITOS Y CONDICIONES A PREPARAR (Documentación legal/fiscal, Garantías/Finanzas y Requisitos técnicos/personal)',
+      '### 4. ALERTAS Y PUNTOS DE CUIDADO (Enmiendas, lotes indivisibles, plazos críticos)',
+      '### 5. PERFIL DE EMPRESA QUE ENCAJA Y ESCRITOS A OFRECER (Rubro/tamaño ideal y listado de escritos/servicios clave para preparar la oferta)',
       '',
-      instruccionModo,
-      '',
-      'DATOS DEL LLAMADO ACTUAL:',
+      'DATOS DEL LLAMADO:',
       contextoLlamado,
-      resumenPrevio ? `\nINFORME EJECUTIVO PREVIO:\n${resumenPrevio}` : '',
-      historialTexto ? `\nCONVERSACIÓN PREVIA:\n${historialTexto}` : '',
-      mensajeUsuario ? `\nPREGUNTA ACTUAL DEL USUARIO:\n${String(mensajeUsuario)}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
+    ].join('\n');
 
     const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
     const gResp = await fetch(geminiUrl, {
@@ -265,7 +215,7 @@ app.post('/api/dncp/asistente', async (req, res) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.25 },
+        generationConfig: { temperature: 0.2 },
       }),
     });
 
@@ -273,17 +223,17 @@ app.post('/api/dncp/asistente', async (req, res) => {
       const errTxt = await gResp.text().catch(() => '');
       throw new Error(`Gemini HTTP ${gResp.status}: ${errTxt.slice(0, 220)}`);
     }
-    
+
     const gJson = await gResp.json();
-    const respuesta =
+    const informe =
       gJson?.candidates?.[0]?.content?.parts
         ?.map((p) => p?.text || '')
         .join('')
         .trim() || '';
 
-    res.json({ ok: true, respuesta });
+    res.json({ ok: true, informe });
   } catch (err) {
-    res.status(502).json({ ok: false, error: err?.message || 'Error en asistente DNCP' });
+    res.status(502).json({ ok: false, error: err?.message || 'Error generando informe IA' });
   }
 });
 
