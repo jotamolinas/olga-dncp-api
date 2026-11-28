@@ -231,8 +231,32 @@ app.post('/api/dncp/brief-ia', async (req, res) => {
       return;
     }
 
-    const { llamado } = req.body || {};
-    const contextoLlamado = JSON.stringify(llamado || {}, null, 2).slice(0, 12000);
+    const { ocid, llamado } = req.body || {};
+    let detalleOcds = null;
+    if (typeof ocid === 'string' && ocid.trim()) {
+      try {
+        detalleOcds = await dncpGet(`/ocds/record/${encodeURIComponent(ocid.trim())}`);
+      } catch (_) {
+        // Si no responde el record completo, usamos solo los datos del llamado recibidos
+      }
+    }
+
+    const contextoLlamado = JSON.stringify(
+      {
+        llamado: llamado || null,
+        ocds: detalleOcds ? resumirLlamado(detalleOcds?.records?.[0] || detalleOcds) : null,
+        items:
+          detalleOcds?.records?.[0]?.compiledRelease?.tender?.items?.slice(0, 15) ||
+          detalleOcds?.compiledRelease?.tender?.items?.slice(0, 15) ||
+          [],
+        documentos:
+          detalleOcds?.records?.[0]?.compiledRelease?.tender?.documents?.slice(0, 10) ||
+          detalleOcds?.compiledRelease?.tender?.documents?.slice(0, 10) ||
+          [],
+      },
+      null,
+      2
+    ).slice(0, 18000);
 
     const prompt = [
       'Eres un especialista senior en licitaciones públicas de Paraguay (Ley N.º 7021/2022 y Decreto N.º 2264/2024).',
