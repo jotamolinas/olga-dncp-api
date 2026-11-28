@@ -125,6 +125,14 @@ function resumirLlamado(item) {
   };
 }
 
+app.get('/', (_req, res) => {
+  res.json({ ok: true, service: 'olga-dncp-api', status: 'running' });
+});
+
+app.get('/health', (_req, res) => {
+  res.json({ ok: true, service: 'olga-dncp-api' });
+});
+
 app.get('/favicon.ico', (_req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=86400');
   res.sendFile(path.join(__dirname, 'favicon.ico'));
