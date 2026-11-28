@@ -327,12 +327,16 @@ app.post('/api/dncp/asistente', async (req, res) => {
       ].join('\n');
     }
 
-    const historialTexto = Array.isArray(historial)
-      ? historial
-          .slice(-10)
-          .map((m) => `${m.rol === 'user' ? 'USUARIO' : 'IA'}: ${String(m.texto || '').slice(0, 2500)}`)
-          .join('\n\n')
-      : '';
+ const historialTexto = Array.isArray(historial)
+  ? historial
+      .slice(-10)
+      .map((m) => {
+        const quien = (m.role || m.rol) === 'user' ? 'USUARIO' : 'IA';
+        const txt = String(m.content || m.contenido || m.texto || '').slice(0, 2500);
+        return `${quien}: ${txt}`;
+      })
+      .join('\n\n')
+  : '';
 
     const prompt = [
       perfilUsuario,
