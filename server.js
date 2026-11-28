@@ -78,12 +78,9 @@ function normalizarEstado(estado) {
 }
 
 async function dncpGet(endpointPath, params = {}) {
-  const url = new URL(`${DNCP_BASE_URL}${endpointPath}`);
-  for (const [k, v] of Object.entries(params)) {
-    if (v !== undefined && v !== null && String(v).trim() !== '') {
-      url.searchParams.set(k, String(v));
-    }
-  }
+  const candidatosRutas = [endpointPath, '/releases', '/tenders', '/search'].filter(
+    (v, i, arr) => v && arr.indexOf(v) === i
+  );
 
   const headers = { Accept: 'application/json' };
   const token = await tokenManager.getToken().catch(() => null);
@@ -91,12 +88,31 @@ async function dncpGet(endpointPath, params = {}) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const resp = await fetch(url.toString(), { headers });
-  if (!resp.ok) {
+  let ultimoError = '';
+  for (const ruta of candidatosRutas) {
+    const url = new URL(`${DNCP_BASE_URL}${ruta}`);
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && String(v).trim() !== '') {
+        url.searchParams.set(k, String(v));
+      }
+    }
+
+    const resp = await fetch(url.toString(), { headers });
+    if (resp.ok) {
+      return resp.json();
+    }
+
     const errText = await resp.text().catch(() => '');
-    throw new Error(`DNCP API ${resp.status}: ${errText.slice(0, 220)}`);
+    const limpio = errText.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+    ultimoError = `DNCP API ${resp.status} en ${ruta} (${url.toString()}): ${limpio}`;
+
+    // Si no es 404, no sigas probando otras rutas
+    if (resp.status !== 404) {
+      throw new Error(ultimoError);
+    }
   }
-  return resp.json();
+
+  throw new Error(ultimoError || 'DNCP API 404: endpoint no encontrado');
 }
 
 function extraerMontoReferencial(item, tender, buyer, compiled) {
@@ -181,14 +197,25 @@ app.get('/api/dncp/llamados', async (req, res) => {
       Math.max(1, parseInt(req.query.itemsPorPagina || req.query.limit || '20', 10) || 20)
     );
 
-    const raw = await dncpGet('/search', {
-      q: titulo || undefined,
-      buyer: convocante || undefined,
-      procurementMethod: modalidad || undefined,
-      status: estado || undefined,
-      page: pagina,
-      items_per_page: itemsPorPagina,
-    });
+   let raw;
+    try {
+      raw = await dncpGet('/search', {
+        q: titulo || undefined,
+        buyer: convocante || undefined,
+        procurementMethod: modalidad || undefined,
+        status: estado || undefined,
+        page: pagina,
+        items_per_page: itemsPorPagina,
+      });
+    } catch (_) {
+      raw = await dncpGet('/search', {
+        q: titulo || undefined,
+        buyer: convocante || undefined,
+        procurementMethod: modalidad || undefined,
+        page: pagina,
+        items_per_page: itemsPorPagina,
+      });
+    }
 
     const records = Array.isArray(raw?.records)
       ? raw.records
