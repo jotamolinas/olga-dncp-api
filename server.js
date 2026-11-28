@@ -35,72 +35,70 @@ class DncpTokenManager {
 
   async getToken() {
     if (!this.requestToken) return null;
-    const now = Date.now();
-    if (!this.accessToken || now > this.expiresAt - 60000) {
-      const resp = await fetch(OAUTH_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ request_token: this.requestToken }),
-      });
-      if (!resp.ok) {
-        throw new Error(`DNCP OAuth falló con HTTP ${resp.status}`);
-      }
-      const data = await resp.json();
-      const tok = data?.access_token || data?.token || '';
-      if (!tok) throw new Error('DNCP OAuth no devolvió access_token');
-      this.accessToken = tok;
-      this.expiresAt = now + 15 * 60 * 1000;
+    const now = Date.now() / 1000;
+    if (this.accessToken && now < this.expiresAt - 60) {
+      return this.accessToken;
     }
+
+    const resp = await fetch(OAUTH_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${this.requestToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ grant_type: 'client_credentials' }),
+    });
+
+    if (!resp.ok) {
+      const text = await resp.text().catch(() => '');
+      throw new Error(`OAuth DNCP error ${resp.status}: ${text.slice(0, 200)}`);
+    }
+
+    const data = await resp.json();
+    this.accessToken = data.access_token;
+    const expiresIn = Number(data.expires_in || 3600);
+    this.expiresAt = now + expiresIn;
     return this.accessToken;
   }
 }
 
-const dncpAuth = new DncpTokenManager();
-
-const ESTADO_ALIASES = {
-  publicado: 'En Convocatoria (Abierta)',
-  'en plazo': 'En Convocatoria (Abierta)',
-  'en plazo de presentacion de ofertas': 'En Convocatoria (Abierta)',
-  'en convocatoria': 'En Convocatoria (Abierta)',
-  'en convocatoria (abierta)': 'En Convocatoria (Abierta)',
-  abierta: 'En Convocatoria (Abierta)',
-  'en evaluacion': 'En Evaluacion (Cerrada)',
-  'en evaluacion (cerrada)': 'En Evaluacion (Cerrada)',
-  adjudicada: 'Adjudicada',
-  desierta: 'Desierta',
-  precalificado: 'Precalificado',
-  anulada: 'Anulada o Cancelada',
-  cancelada: 'Anulada o Cancelada',
-  'anulada o cancelada': 'Anulada o Cancelada',
-};
+const tokenManager = new DncpTokenManager();
 
 function normalizarEstado(estado) {
-  if (!estado || !String(estado).trim()) return undefined;
-  const clean = String(estado).trim();
-  return ESTADO_ALIASES[clean.toLowerCase()] ?? clean;
+  const s = String(estado || '').trim();
+  if (!s) return '';
+  const map = {
+    'En Convocatoria (Abierta)': 'active',
+    'En Convocatoria': 'active',
+    Adjudicada: 'complete',
+    Desierta: 'unsuccessful',
+    Cancelada: 'cancelled',
+  };
+  return map[s] || s;
 }
 
-async function dncpGet(path, query) {
-  const url = new URL(`${DNCP_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`);
-  if (query) {
-    for (const [k, v] of Object.entries(query)) {
-      if (v !== undefined && v !== null && String(v).trim() !== '') {
-        url.searchParams.set(k, String(v));
-      }
+async function dncpGet(endpointPath, params = {}) {
+  const url = new URL(`${DNCP_BASE_URL}${endpointPath}`);
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && String(v).trim() !== '') {
+      url.searchParams.set(k, String(v));
     }
   }
-  const headers = { Accept: 'application/json' };
-  const token = await dncpAuth.getToken();
-  if (token) headers.Authorization = token;
 
-  const resp = await fetch(url.toString(), { method: 'GET', headers });
+  const headers = { Accept: 'application/json' };
+  const token = await tokenManager.getToken().catch(() => null);
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const resp = await fetch(url.toString(), { headers });
   if (!resp.ok) {
-    const txt = await resp.text().catch(() => '');
-    throw new Error(`DNCP HTTP ${resp.status}: ${txt.slice(0, 220)}`);
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`DNCP API ${resp.status}: ${errText.slice(0, 220)}`);
   }
   return resp.json();
-  
 }
+
 function extraerMontoReferencial(item, tender, buyer, compiled) {
   const candidatos = [
     tender?.value?.amount,
@@ -121,7 +119,6 @@ function extraerMontoReferencial(item, tender, buyer, compiled) {
     }
   }
 
-  // Fallback: sumar (cantidad * precio unitario) si vienen en los ítems
   const items = Array.isArray(tender?.items) ? tender.items : [];
   let sumaItems = 0;
   for (const it of items) {
@@ -134,7 +131,6 @@ function extraerMontoReferencial(item, tender, buyer, compiled) {
   return sumaItems > 0 ? sumaItems : null;
 }
 
-function resumirLlamado(item) {
 function resumirLlamado(item) {
   const compiled = item?.compiledRelease || item || {};
   const tender = compiled?.tender || {};
@@ -177,37 +173,30 @@ app.get('/api/dncp/llamados', async (req, res) => {
     const titulo = typeof req.query.titulo === 'string' ? req.query.titulo.trim() : '';
     const convocante = typeof req.query.convocante === 'string' ? req.query.convocante.trim() : '';
     const modalidad = typeof req.query.modalidad === 'string' ? req.query.modalidad.trim() : '';
-    const estadoRaw =
-      typeof req.query.estado === 'string' && req.query.estado.trim()
-        ? req.query.estado.trim()
-        : 'En Convocatoria (Abierta)';
-    const pagina = Math.max(1, parseInt(String(req.query.pagina || '1'), 10) || 1);
+    const estadoRaw = typeof req.query.estado === 'string' ? req.query.estado.trim() : '';
+    const estado = normalizarEstado(estadoRaw);
+    const pagina = Math.max(1, parseInt(req.query.pagina || req.query.page || '1', 10) || 1);
     const itemsPorPagina = Math.min(
       50,
-      Math.max(1, parseInt(String(req.query.itemsPorPagina || '20'), 10) || 20)
+      Math.max(1, parseInt(req.query.itemsPorPagina || req.query.limit || '20', 10) || 20)
     );
 
-    const estadoNormalizado = normalizarEstado(estadoRaw);
-    const hasFilter = Boolean(titulo || convocante || modalidad || estadoNormalizado);
-    if (!hasFilter) {
-      res.status(400).json({ error: 'Indica al menos un filtro (titulo, convocante, modalidad o estado).' });
-      return;
-    }
-
-    const raw = await dncpGet('/search/processes', {
-      'tender.title': titulo || undefined,
-      'tender.procuringEntity.name': convocante || undefined,
-      'tender.procurementMethodDetails': modalidad || undefined,
-      'tender.statusDetails': estadoNormalizado,
+    const raw = await dncpGet('/search', {
+      q: titulo || undefined,
+      buyer: convocante || undefined,
+      procurementMethod: modalidad || undefined,
+      status: estado || undefined,
       page: pagina,
       items_per_page: itemsPorPagina,
     });
 
     const records = Array.isArray(raw?.records)
       ? raw.records
+      : Array.isArray(raw?.results)
+      ? raw.results
       : Array.isArray(raw?.releases)
-        ? raw.releases
-        : [];
+      ? raw.releases
+      : [];
 
     const llamados = records.map(resumirLlamado);
     res.json({
@@ -271,7 +260,23 @@ app.post('/api/dncp/brief-ia', async (req, res) => {
   }
 });
 
-const port = parseInt(process.env.PORT || '8080', 10);
-app.listen(port, '0.0.0.0', () => {
-  console.log(`olga-dncp-api escuchando en puerto ${port}`);
-});
+app.post('/api/dncp/asistente', async (req, res) => {
+  try {
+    if (!GEMINI_API_KEY) {
+      res.status(500).json({ ok: false, error: 'Falta configurar GEMINI_API_KEY.' });
+      return;
+    }
+
+    const { modo, llamado, informeBase, historial, mensajeUsuario } = req.body || {};
+    const contextoLlamado = JSON.stringify(llamado || {}, null, 2).slice(0, 8000);
+    const resumenPrevio = String(informeBase || '').slice(0, 8000);
+
+    const perfilUsuario = [
+      'PERFIL REAL DEL CONSULTOR (O.L.G.A. / IHARA OUTSOURCING):',
+      '- Especialidad técnica: Desarrollo web y SaaS a medida, automatización con IA, diseño gráfico, marketing digital, gestión documental/notarial y consultoría empresarial en Paraguay.',
+      '- Fortaleza clave: Puede desarrollar soluciones digitales ágiles, redacción legal/administrativa asistida por IA con O.L.G.A., armar carpetas de licitación y estructurar consorcios.',
+      '- Limitación real actual: No es un integrador de hardware/licencias enterprise masivas ni opera centros físicos 24/7 (SOC) ni cuenta por sí solo con cartas de fabricantes multinacionales de ciberseguridad o balances de contratos > PYG 1.000 millones.',
+      '- Estilo de respuesta: Empieza siempre con una explicación SIMPLE, CLARA Y SIN TECNICISMOS INNECESARIOS (nivel 1: entender rápido si conviene y por qué), y recién después ofrece profundizar paso a paso según lo que pregunte el usuario.',
+    ].join('\n');
+
+    let
