@@ -99,8 +99,42 @@ async function dncpGet(path, query) {
     throw new Error(`DNCP HTTP ${resp.status}: ${txt.slice(0, 220)}`);
   }
   return resp.json();
+  
+}
+function extraerMontoReferencial(item, tender, buyer, compiled) {
+  const candidatos = [
+    tender?.value?.amount,
+    tender?.value?.estimatedAmount,
+    tender?.value?.maxAmount,
+    compiled?.tender?.value?.amount,
+    buyer?.value?.amount,
+    item?.tender?.value?.amount,
+  ];
+
+  for (const val of candidatos) {
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      return val;
+    }
+    if (typeof val === 'string') {
+      const limpio = Number(val.replace(/[^\d.-]/g, ''));
+      if (Number.isFinite(limpio) && limpio > 0) return limpio;
+    }
+  }
+
+  // Fallback: sumar (cantidad * precio unitario) si vienen en los ítems
+  const items = Array.isArray(tender?.items) ? tender.items : [];
+  let sumaItems = 0;
+  for (const it of items) {
+    const qty = Number(it?.quantity ?? 1);
+    const unit = Number(it?.unit?.value?.amount ?? it?.price?.amount ?? 0);
+    if (Number.isFinite(qty) && Number.isFinite(unit) && qty > 0 && unit > 0) {
+      sumaItems += qty * unit;
+    }
+  }
+  return sumaItems > 0 ? sumaItems : null;
 }
 
+function resumirLlamado(item) {
 function resumirLlamado(item) {
   const compiled = item?.compiledRelease || item || {};
   const tender = compiled?.tender || {};
@@ -117,7 +151,7 @@ function resumirLlamado(item) {
     estado: tender?.statusDetails || tender?.status || '',
     modalidad: tender?.procurementMethodDetails || tender?.procurementMethod || '',
     convocante: buyer?.name || tender?.procuringEntity?.name || '',
-    montoReferencial: typeof value?.amount === 'number' ? value.amount : null,
+    montoReferencial: extraerMontoReferencial(item, tender, buyer, compiled),
     moneda: value?.currency || 'PYG',
     fechaPublicacion: tenderPeriod?.startDate || compiled?.date || '',
     fechaCierreOfertas: tenderPeriod?.endDate || '',
