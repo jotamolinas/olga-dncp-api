@@ -405,7 +405,7 @@ app.post('/api/dncp/asistente', async (req, res) => {
 });
 
 const proveedorCache = new Map();
-const PROVEEDOR_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 horas para cuidar las 15 req/min
+const PROVEEDOR_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 
 app.get('/api/dncp/proveedor', async (req, res) => {
   try {
@@ -421,56 +421,84 @@ app.get('/api/dncp/proveedor', async (req, res) => {
       return;
     }
 
-    let raw = null;
-    try {
-      raw = await dncpGet('/sanciones', { ruc });
-    } catch (err) {
-      // Si DNCP devuelve 404 significa que no tiene sanciones registradas
-      if (!String(err?.message || '').includes('404')) {
-        throw err;
-      }
-    }
+    const [resProv, resSanc] = await Promise.allSettled([
+      dncpGet('/proveedores', { ruc }),
+      dncpGet('/sanciones', { ruc }),
+    ]);
 
-    const lista = Array.isArray(raw)
-      ? raw
-      : Array.isArray(raw?.results)
-      ? raw.results
-      : Array.isArray(raw?.sanciones)
-      ? raw.sanciones
-      : Array.isArray(raw?.list)
-      ? raw.list
+    const rawProv = resProv.status === 'fulfilled' ? resProv.value : null;
+    const listaProv = Array.isArray(rawProv)
+      ? rawProv
+      : Array.isArray(rawProv?.results)
+      ? rawProv.results
+      : Array.isArray(rawProv?.proveedores)
+      ? rawProv.proveedores
+      : Array.isArray(rawProv?.list)
+      ? rawProv.list
       : [];
 
-    const sancionActiva = lista.find((s) => {
+    const proveedorRupe = listaProv.find((p) =>
+      String(p?.ruc || p?.identificador || '').includes(ruc.split('-')[0])
+    ) || listaProv[0] || null;
+
+    const rawSanc = resSanc.status === 'fulfilled' ? resSanc.value : null;
+    const listaSanc = Array.isArray(rawSanc)
+      ? rawSanc
+      : Array.isArray(rawSanc?.results)
+      ? rawSanc.results
+      : Array.isArray(rawSanc?.sanciones)
+      ? rawSanc.sanciones
+      : Array.isArray(rawSanc?.list)
+      ? rawSanc.list
+      : [];
+
+    const sancionActiva = listaSanc.find((s) => {
       const est = String(s?.estado || s?.status || '').toLowerCase();
       return est.includes('vigente') || est.includes('activo') || est.includes('inhabilit');
     });
 
-    const data = sancionActiva
-      ? {
-          ok: true,
-          ruc,
-          habilitado: false,
-          estado: 'INHABILITADO / SANCIONADO',
-          motivo:
-            sancionActiva.motivo ||
-            sancionActiva.descripcion ||
-            sancionActiva.causa ||
-            'Registra sanción vigente en la DNCP.',
-          resolucion: sancionActiva.resolucion || sancionActiva.numero_resolucion || null,
-          vigencia: sancionActiva.fecha_fin || sancionActiva.vigencia || null,
-          desdeCache: false,
-        }
-      : {
-          ok: true,
-          ruc,
-          habilitado: true,
-          estado: 'HABILITADO EN DNCP',
-          motivo: 'Sin sanciones ni inhabilitaciones vigentes registradas en DNCP.',
-          resolucion: null,
-          vigencia: null,
-          desdeCache: false,
-        };
+    let data;
+    if (sancionActiva) {
+      data = {
+        ok: true,
+        ruc,
+        inscriptoRupe: Boolean(proveedorRupe),
+        habilitado: false,
+        estado: 'INHABILITADO / SANCIONADO',
+        motivo:
+          sancionActiva.motivo ||
+          sancionActiva.descripcion ||
+          sancionActiva.causa ||
+          'Registra sanción vigente en la DNCP.',
+        resolucion: sancionActiva.resolucion || sancionActiva.numero_resolucion || null,
+        vigencia: sancionActiva.fecha_fin || sancionActiva.vigencia || null,
+        desdeCache: false,
+      };
+    } else if (proveedorRupe) {
+      data = {
+        ok: true,
+        ruc,
+        inscriptoRupe: true,
+        habilitado: true,
+        estado: 'INSCRIPTO Y HABILITADO (RUPE)',
+        motivo: `Proveedor registrado en DNCP (${proveedorRupe.razon_social || proveedorRupe.nombre || 'Activo'}) sin sanciones vigentes.`,
+        resolucion: null,
+        vigencia: null,
+        desdeCache: false,
+      };
+    } else {
+      data = {
+        ok: true,
+        ruc,
+        inscriptoRupe: false,
+        habilitado: true,
+        estado: 'NO INSCRIPTO EN RUPE (SIN SANCIONES)',
+        motivo: 'No figura en el padrón de proveedores RUPE, pero no registra sanciones ni impedimentos en DNCP.',
+        resolucion: null,
+        vigencia: null,
+        desdeCache: false,
+      };
+    }
 
     proveedorCache.set(ruc, { data, expiresAt: Date.now() + PROVEEDOR_CACHE_TTL_MS });
     res.json(data);
