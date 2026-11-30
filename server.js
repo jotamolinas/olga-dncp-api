@@ -192,21 +192,39 @@ app.get('/api/dncp/llamados', async (req, res) => {
     );
 
     const estadoNormalizado = estadoRaw ? normalizarEstado(estadoRaw) : '';
+    const esNumerico = /^\d+$/.test(titulo);
 
-    let raw = null;
-    try {
-      raw = await dncpGet('/search/processes', {
-        'tender.title': titulo || undefined,
-        'tender.procuringEntity.name': convocante || undefined,
-        'tender.procurementMethodDetails': modalidad || undefined,
-        'tender.statusDetails': estadoNormalizado || undefined,
-        page: pagina,
-        items_per_page: itemsPorPagina,
-      });
-    } catch (err) {
-      if (!String(err?.message || '').includes('404')) {
+    const consultarDncp = async (extraParams) => {
+      try {
+        return await dncpGet('/search/processes', {
+          ...extraParams,
+          'tender.procuringEntity.name': convocante || undefined,
+          'tender.procurementMethodDetails': modalidad || undefined,
+          'tender.statusDetails': estadoNormalizado || undefined,
+          page: pagina,
+          items_per_page: itemsPorPagina,
+        });
+      } catch (err) {
+        const msg = String(err?.message || '').toLowerCase();
+        if (msg.includes('404') || msg.includes('no encontrado') || msg.includes('not found')) {
+          return null;
+        }
         throw err;
       }
+    };
+
+    let raw = null;
+    if (esNumerico) {
+      raw = await consultarDncp({ 'tender.id': titulo });
+      const tieneAlgo =
+        (Array.isArray(raw?.records) && raw.records.length > 0) ||
+        (Array.isArray(raw?.releases) && raw.releases.length > 0) ||
+        (Array.isArray(raw?.results) && raw.results.length > 0);
+      if (!tieneAlgo) {
+        raw = await consultarDncp({ 'tender.title': titulo });
+      }
+    } else {
+      raw = await consultarDncp({ 'tender.title': titulo || undefined });
     }
 
     const records = Array.isArray(raw?.records)
