@@ -181,14 +181,10 @@ app.get('/favicon.ico', (_req, res) => {
 
 app.get('/api/dncp/llamados', async (req, res) => {
   try {
-    const idLlamado = typeof req.query.idLlamado === 'string' ? req.query.idLlamado.trim() : '';
     const titulo = typeof req.query.titulo === 'string' ? req.query.titulo.trim() : '';
     const convocante = typeof req.query.convocante === 'string' ? req.query.convocante.trim() : '';
     const modalidad = typeof req.query.modalidad === 'string' ? req.query.modalidad.trim() : '';
-    const estadoRaw =
-      typeof req.query.estado === 'string' && req.query.estado.trim()
-        ? req.query.estado.trim()
-        : '';
+    const estadoRaw = typeof req.query.estado === 'string' ? req.query.estado.trim() : '';
     const pagina = Math.max(1, parseInt(String(req.query.pagina || req.query.page || '1'), 10) || 1);
     const itemsPorPagina = Math.min(
       50,
@@ -200,7 +196,6 @@ app.get('/api/dncp/llamados', async (req, res) => {
     let raw = null;
     try {
       raw = await dncpGet('/search/processes', {
-        'tender.id': idLlamado || undefined,
         'tender.title': titulo || undefined,
         'tender.procuringEntity.name': convocante || undefined,
         'tender.procurementMethodDetails': modalidad || undefined,
